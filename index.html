@@ -1,5 +1,4 @@
 <!DOCTYPE html>
-<!-- Stabilitas v3: sinkronisasi server otoritatif per-market; penghapusan/koreksi sheet ikut tercermin. -->
 <html lang="id" data-theme="dark">
 <head>
     <meta charset="UTF-8">
@@ -2617,7 +2616,7 @@ function getAIGeneratorPayload(candidateIndex){
 }
 
 const MARKET_DRAW_SCHEDULE={
-    totomacau4d:['01:00','13:00','16:00','19:00','22:00','23:00'],
+    totomacau4d:['00:01','13:00','16:00','19:00','22:00','23:00'],
     sydney:['13:55'],
     hongkong:['23:00'],
     singapore:['17:40']
@@ -3186,7 +3185,7 @@ function jalankanBacktest(){
         try{
             const analyticModes=ANALYTIC_MODE_KEYS.concat(['auto']);const standardModes=analyticModes.concat(['tarung']);const labels=MODE_NAMES;
             const stats={};
-            standardModes.forEach(function(mode){const posInit=Array.from({length:digits},function(){return{h1:0,h3:0,h5:0};});const digitStats=Array.from({length:digits},function(){return Array.from({length:10},function(){return{shown:0,hits:0,top1:0,top1Hits:0};});});stats[mode]={tests:0,any1:0,any3:0,any5:0,examples:[],pos:posInit.map(function(p){return Object.assign({},p);}),digitStats:digitStats,combo1:{},combo3:{},early3:0,late3:0,earlyN:0,lateN:0,base:{any1:0,any3:0,any5:0,pos:posInit.map(function(p){return Object.assign({},p);})}};});
+            standardModes.forEach(function(mode){const posInit=Array.from({length:digits},function(){return{h1:0,h3:0,h5:0};});const digitStats=Array.from({length:digits},function(){return Array.from({length:10},function(){return{shown:0,hits:0,top1:0,top1Hits:0};});});stats[mode]={tests:0,any1:0,any3:0,any5:0,examples:[],pos:posInit.map(function(p){return Object.assign({},p);}),digitStats:digitStats,combo1:{},combo3:{},exactCombo:{2:{tests:0,h1:0,h5:0,candidates:0},3:{tests:0,h1:0,h5:0,candidates:0},4:{tests:0,h1:0,h5:0,candidates:0}},early3:0,late3:0,earlyN:0,lateN:0,base:{any1:0,any3:0,any5:0,pos:posInit.map(function(p){return Object.assign({},p);})}};});
             const bbfsStats={tests:0,overlap1:0,overlap2:0,overlap3:0};
             const pairSets=combinations(digits,2);const pairLabels=pairSets.map(function(set){return positions[set[0]]+'–'+positions[set[1]];});
             const pairStats=pairSets.map(function(){return{tests:0,h1:0,h3:0,h5:0,h10:0};});
@@ -3199,19 +3198,36 @@ function jalankanBacktest(){
             for(let t=start;t<data.length;t++){
                 const train=data.slice(0,t);const actual=data[t];
                 for(let mIdx=0;mIdx<standardModes.length;mIdx++){
-                    const mode=standardModes[mIdx];const x=stats[mode],adaptiveRanks=[],baseRanks=[],predictionByPos=[];
+                    const mode=standardModes[mIdx];const x=stats[mode],adaptiveRanks=[],baseRanks=[],predictionByPos=[],comboPositionRankings=[];
                     const isAnalytic=analyticModes.includes(mode);const tarungPred=isAnalytic?null:hitungTarung(train,AUTO_SAMPLE);
                     for(let pos=0;pos<digits;pos++){
                         let adaptiveRank,baseRank;
                         if(isAnalytic){
                             const prediction=getBacktestPositionPredictions(train,mode,pos,AUTO_SAMPLE,countsCache[t][pos]);
                             const adaptive=prediction.adaptive,base=prediction.base;
+                            comboPositionRankings.push(adaptive);
                             const aiIdx=adaptive.findIndex(function(item){return item.digit===Number(actual[pos]);});adaptiveRank=aiIdx<0?999:aiIdx+1;
                             const biIdx=base.findIndex(function(item){return item.digit===Number(actual[pos]);});baseRank=biIdx<0?999:biIdx+1;
                             predictionByPos.push(adaptive.slice(0,3).map(function(item){return String(item.digit);}));
                         }else{const sets=tarungPred.positions;const idx=sets[pos].indexOf(actual[pos]);adaptiveRank=baseRank=(idx<0?999:idx+1);predictionByPos.push(sets[pos].slice(0,3).split(''));}
                         adaptiveRanks.push(adaptiveRank);baseRanks.push(baseRank);
                         [1,3,5].forEach(function(k){if(adaptiveRank<=k)x.pos[pos]['h'+k]++;if(baseRank<=k)x.base.pos[pos]['h'+k]++;});
+                    }
+                    if(isAnalytic&&comboPositionRankings.length===digits){
+                        const comboBBFS=hitungBBFS(train,AUTO_SAMPLE,mode,comboPositionRankings);
+                        if(comboBBFS){
+                            [2,3,4].filter(function(k){return k<=digits;}).forEach(function(k){
+                                const predictedCombo=hitungPrediksiKombinasi(train,AUTO_SAMPLE,k,mode,comboBBFS,comboPositionRankings);
+                                const comboStats=x.exactCombo[k];
+                                if(!predictedCombo||!Array.isArray(predictedCombo.top5))return;
+                                const actualCombo=String(actual).slice(digits-k);
+                                const rankedValues=predictedCombo.top5.map(function(item){return String(item.value);});
+                                comboStats.tests++;
+                                comboStats.candidates+=Number(predictedCombo.totalCandidates)||0;
+                                if(rankedValues[0]===actualCombo)comboStats.h1++;
+                                if(rankedValues.includes(actualCombo))comboStats.h5++;
+                            });
+                        }
                     }
                     x.tests++;
                     predictionByPos.forEach(function(picks,pos){picks.forEach(function(digit,rank){const d=Number(digit);if(!Number.isInteger(d)||d<0||d>9)return;const ds=x.digitStats[pos][d];ds.shown++;if(String(d)===String(actual[pos]))ds.hits++;if(rank===0){ds.top1++;if(String(d)===String(actual[pos]))ds.top1Hits++;}});});
@@ -3230,6 +3246,7 @@ function jalankanBacktest(){
             const positionRows=standardModes.map(function(mode){const x=stats[mode];const isTarung=mode==='tarung';return x.pos.map(function(pos,i){const h5Display=isTarung?'—*':rate(pos.h5,x.tests);return '<tr><td>'+labels[mode]+'</td><td>'+positions[i]+'</td><td>'+rate(pos.h1,x.tests)+'</td><td>'+rate(pos.h3,x.tests)+'</td><td>'+h5Display+'</td></tr>';}).join('');}).join('');
             let comboHeader1='',comboHeader3='';for(let k=2;k<=digits;k++)comboHeader1+='<th>'+k+'D@1</th>';for(let k=2;k<=digits;k++)comboHeader3+='<th>'+k+'D@3</th>';
             const comboRows=standardModes.map(function(mode){const x=stats[mode],n=x.tests||1;let cells='';for(let k=2;k<=digits;k++)cells+='<td>'+rate(x.combo1[k],n)+'</td>';for(let k=2;k<=digits;k++)cells+='<td>'+rate(x.combo3[k],n)+'</td>';return '<tr><td>'+labels[mode]+'</td>'+cells+'</tr>';}).join('');
+            const exactComboRows=analyticModes.map(function(mode){return [2,3,4].filter(function(k){return k<=digits;}).map(function(k){const c=stats[mode].exactCombo[k];return '<tr><td>'+labels[mode]+'</td><td>'+k+'D</td><td>'+c.tests+'</td><td>'+rate(c.h1,c.tests)+'</td><td>'+rate(c.h5,c.tests)+'</td><td>'+(c.tests?(c.candidates/c.tests).toFixed(0):'—')+'</td></tr>';}).join('');}).join('');
             const bbfsRows='<tr><td>BBFS 6D · '+escapeHtml(MODE_NAMES[getCurrentAnalyticMode()]||'Smart')+'</td><td>'+bbfsStats.tests+'</td><td>'+rate(bbfsStats.overlap1,bbfsStats.tests)+'</td><td>'+rate(bbfsStats.overlap2,bbfsStats.tests)+'</td><td>'+rate(bbfsStats.overlap3,bbfsStats.tests)+'</td></tr>';
             const stabilityRows=standardModes.map(function(mode){const x=stats[mode],early=x.earlyN?100*x.early3/x.earlyN:null,late=x.lateN?100*x.late3/x.lateN:null;const stability=(early===null||late===null)?'—':(100-Math.abs(early-late)).toFixed(1)+' / 100';return '<tr><td>'+labels[mode]+'</td><td>'+(early===null?'—':early.toFixed(1)+'%')+'</td><td>'+(late===null?'—':late.toFixed(1)+'%')+'</td><td>'+stability+'</td></tr>';}).join('');
             const adaptiveRows=analyticModes.map(function(mode){const x=stats[mode],delta=x.tests?(100*(x.any3-x.base.any3)/x.tests):0;return '<tr><td>'+labels[mode]+'</td><td>'+rate(x.base.any1,x.tests)+'</td><td>'+rate(x.any1,x.tests)+'</td><td>'+rate(x.base.any3,x.tests)+'</td><td>'+rate(x.any3,x.tests)+'</td><td>'+(delta>0?'+':'')+delta.toFixed(1)+' pp</td></tr>';}).join('');
@@ -3260,7 +3277,7 @@ function jalankanBacktest(){
             const sampleText=testCount<30?'Sampel sangat kecil; kesimpulan masih awal.':testCount<100?'Sampel belum 100 titik; indikasi sementara.':'Sampel ≥100; tetap periksa konsistensi antarperiode.';
             const fullD1=pct(stats[bestMode].combo1[digits],stats[bestMode].tests);
             const summaryHTML='<details class="backtest-details"><summary>Kesimpulan Otomatis · '+escapeHtml(marketLabel.toUpperCase())+'</summary><div class="backtest-details-body"><div class="backtest-note">Ringkasan dari '+testCount+' titik uji. '+sampleText+'</div><ul style="margin:10px 0 0;padding-left:18px;line-height:1.65;font-size:11px;color:var(--text-main)"><li><b>Mode AI terbaik (rata-rata Hit@3 per posisi):</b> '+labels[bestMode]+' ('+bestAvgHit3.toFixed(1)+'%). Baseline acak per posisi: Hit@3 30.0%. Hit@1: '+bestAvgHit1.toFixed(1)+'% (baseline 10.0%).</li><li><b>Mode terlemah:</b> '+labels[worstMode]+' ('+worstAvgHit3.toFixed(1)+'%; Hit@1 '+worstAvgHit1.toFixed(1)+'%).</li><li><b>Posisi terkuat:</b> '+posTotals[0].name+' ('+posTotals[0].hit.toFixed(1)+'%). <b>Terlemah:</b> '+posTotals[posTotals.length-1].name+' ('+posTotals[posTotals.length-1].hit.toFixed(1)+'%).</li><li><b>Adaptive:</b> '+adaptiveText+'</li><li><b>'+digits+'D@1:</b> '+fullD1.toFixed(1)+'%.</li><li><b>BBFS:</b> ≥1 digit '+bb1.toFixed(1)+'%, ≥2 '+bb2.toFixed(1)+'%, ≥3 '+bb3.toFixed(1)+'%.</li><li><b>Stabilitas:</b> '+(avgStability===null?'—':avgStability.toFixed(1)+'/100')+'</li></ul>'+digitStrengthHTML+modeExamplesHTML+'<div class="backtest-note" style="margin-top:10px;font-weight:700">Contoh angka adalah prediksi historis, bukan rekomendasi. Hasil histori tidak menjamin hasil berikutnya.</div></div></details>';
-            out.innerHTML='<div class="backtest-panel">'+summaryHTML+'<details class="backtest-details"><summary>Detail Lengkap · '+escapeHtml(marketLabel.toUpperCase())+'</summary><div class="backtest-details-body"><div class="backtest-export-row"><button class="page-btn" id="btnExportBacktest" onclick="eksporBacktestCSV()">Ekspor CSV</button></div><div class="backtest-title">Hasil Walk-Forward · '+escapeHtml(marketLabel.toUpperCase())+'</div><div class="backtest-note">Periode: '+(start+1)+'–'+data.length+' · '+testCount+' titik uji · Urutan histori terverifikasi · Jendela training maksimal: '+AUTO_SAMPLE+' hasil (bertambah dari '+start+' hasil pada titik awal).</div><div class="backtest-note" style="font-weight:700;color:'+(testCount<30?'var(--warning)':'var(--text-muted)')+'">'+(testCount<30?'PERINGATAN: Sampel kecil ('+testCount+').':testCount<100?'CATATAN: Sampel <100; indikasi sementara.':'Sampel ≥100; periksa konsistensi.')+'</div><div class="backtest-title" style="margin-top:12px">A. Ringkasan Global (Minimal 1 Posisi Cocok)</div><table class="backtest-table"><thead><tr><th>Mode</th><th>Uji</th><th>Hit@1</th><th>Hit@3</th><th>Hit@5</th></tr></thead><tbody>'+summaryRows+baselineSummaryRow+'</tbody></table><div class="backtest-note">Hit@k = minimal 1 dari '+digits+' posisi masuk k teratas. Baseline acak: @1='+randomBaseline(1)+', @3='+randomBaseline(3)+', @5='+randomBaseline(5)+'. <b>* Tarung</b>: selalu Top 5 per posisi — kolom Hit@5 ditandai "—*" karena trivial.</div><div class="backtest-title" style="margin-top:14px">B. Akurasi per Posisi</div><table class="backtest-table"><thead><tr><th>Mode</th><th>Posisi</th><th>Hit@1</th><th>Hit@3</th><th>Hit@5</th></tr></thead><tbody>'+baselinePosRow+positionRows+'</tbody></table><div class="backtest-title" style="margin-top:14px">C. Kombinasi Posisi</div><table class="backtest-table"><thead><tr><th>Mode</th>'+comboHeader1+comboHeader3+'</tr></thead><tbody>'+comboRows+'</tbody></table><div class="backtest-title" style="margin-top:14px">D. Uji Adaptasi</div><table class="backtest-table"><thead><tr><th>Mode</th><th>Dasar@1</th><th>Adaptif@1</th><th>Dasar@3</th><th>Adaptif@3</th><th>Δ@3</th></tr></thead><tbody>'+adaptiveRows+'</tbody></table><div class="backtest-title" style="margin-top:14px">E. Adaptasi Hit@3 per Posisi</div><table class="backtest-table"><thead><tr><th>Mode</th><th>Posisi</th><th>Dasar</th><th>Adaptif</th></tr></thead><tbody>'+adaptivePosRows+'</tbody></table><div class="backtest-title" style="margin-top:14px">F. Pasangan Digit</div><table class="backtest-table"><thead><tr><th>Pasangan</th><th>Uji</th><th>Top 1</th><th>Top 3</th><th>Top 5</th><th>Top 10</th></tr></thead><tbody>'+pairRows+'</tbody></table><div class="backtest-title" style="margin-top:14px">G. BBFS 6D</div><table class="backtest-table"><thead><tr><th>Mode</th><th>Uji</th><th>≥1</th><th>≥2</th><th>≥3</th></tr></thead><tbody>'+bbfsRows+'</tbody></table><div class="backtest-title" style="margin-top:14px">H. Stabilitas</div><table class="backtest-table"><thead><tr><th>Mode</th><th>Awal</th><th>Akhir</th><th>Stabilitas</th></tr></thead><tbody>'+stabilityRows+'</tbody></table><div class="backtest-note">Hasil historis bukan jaminan.</div></div></details></div>';
+            out.innerHTML='<div class="backtest-panel">'+summaryHTML+'<details class="backtest-details"><summary>Detail Lengkap · '+escapeHtml(marketLabel.toUpperCase())+'</summary><div class="backtest-details-body"><div class="backtest-export-row"><button class="page-btn" id="btnExportBacktest" onclick="eksporBacktestCSV()">Ekspor CSV</button></div><div class="backtest-title">Hasil Walk-Forward · '+escapeHtml(marketLabel.toUpperCase())+'</div><div class="backtest-note">Periode: '+(start+1)+'–'+data.length+' · '+testCount+' titik uji · Urutan histori terverifikasi · Jendela training maksimal: '+AUTO_SAMPLE+' hasil (bertambah dari '+start+' hasil pada titik awal).</div><div class="backtest-note" style="font-weight:700;color:'+(testCount<30?'var(--warning)':'var(--text-muted)')+'">'+(testCount<30?'PERINGATAN: Sampel kecil ('+testCount+').':testCount<100?'CATATAN: Sampel <100; indikasi sementara.':'Sampel ≥100; periksa konsistensi.')+'</div><div class="backtest-title" style="margin-top:12px">A. Ringkasan Global (Minimal 1 Posisi Cocok)</div><table class="backtest-table"><thead><tr><th>Mode</th><th>Uji</th><th>Hit@1</th><th>Hit@3</th><th>Hit@5</th></tr></thead><tbody>'+summaryRows+baselineSummaryRow+'</tbody></table><div class="backtest-note">Hit@k = minimal 1 dari '+digits+' posisi masuk k teratas. Baseline acak: @1='+randomBaseline(1)+', @3='+randomBaseline(3)+', @5='+randomBaseline(5)+'. <b>* Tarung</b>: selalu Top 5 per posisi — kolom Hit@5 ditandai "—*" karena trivial.</div><div class="backtest-title" style="margin-top:14px">B. Akurasi per Posisi</div><table class="backtest-table"><thead><tr><th>Mode</th><th>Posisi</th><th>Hit@1</th><th>Hit@3</th><th>Hit@5</th></tr></thead><tbody>'+baselinePosRow+positionRows+'</tbody></table><div class="backtest-title" style="margin-top:14px">C. Kombinasi Posisi</div><table class="backtest-table"><thead><tr><th>Mode</th>'+comboHeader1+comboHeader3+'</tr></thead><tbody>'+comboRows+'</tbody></table><div class="backtest-title" style="margin-top:14px">D. Backtest Kombinasi Aktual 2D / 3D / 4D</div><div class="backtest-note">Pengujian langsung keluaran kombinasi terhadap akhiran hasil aktual: 2D = 2 digit terakhir, 3D = 3 digit terakhir, 4D = seluruh angka. Hit@1 dan Hit@5 memakai TOP 5 yang benar-benar dihasilkan mesin. Rata-rata kandidat menunjukkan ukuran ruang kandidat BBFS, bukan peluang menang.</div><table class="backtest-table"><thead><tr><th>Mode</th><th>Jenis</th><th>Uji</th><th>Hit@1</th><th>Hit@5</th><th>Rata-rata kandidat</th></tr></thead><tbody>'+exactComboRows+'</tbody></table><div class="backtest-title" style="margin-top:14px">E. Uji Adaptasi</div><table class="backtest-table"><thead><tr><th>Mode</th><th>Dasar@1</th><th>Adaptif@1</th><th>Dasar@3</th><th>Adaptif@3</th><th>Δ@3</th></tr></thead><tbody>'+adaptiveRows+'</tbody></table><div class="backtest-title" style="margin-top:14px">F. Adaptasi Hit@3 per Posisi</div><table class="backtest-table"><thead><tr><th>Mode</th><th>Posisi</th><th>Dasar</th><th>Adaptif</th></tr></thead><tbody>'+adaptivePosRows+'</tbody></table><div class="backtest-title" style="margin-top:14px">G. Pasangan Digit</div><table class="backtest-table"><thead><tr><th>Pasangan</th><th>Uji</th><th>Top 1</th><th>Top 3</th><th>Top 5</th><th>Top 10</th></tr></thead><tbody>'+pairRows+'</tbody></table><div class="backtest-title" style="margin-top:14px">H. BBFS 6D</div><table class="backtest-table"><thead><tr><th>Mode</th><th>Uji</th><th>≥1</th><th>≥2</th><th>≥3</th></tr></thead><tbody>'+bbfsRows+'</tbody></table><div class="backtest-title" style="margin-top:14px">I. Stabilitas</div><table class="backtest-table"><thead><tr><th>Mode</th><th>Awal</th><th>Akhir</th><th>Stabilitas</th></tr></thead><tbody>'+stabilityRows+'</tbody></table><div class="backtest-note">Hasil historis bukan jaminan.</div></div></details></div>';
             window.__backtestHTMLCache=window.__backtestHTMLCache||{};
             window.__backtestHTMLCache[marketAtStart]={html:out.innerHTML,signature:getBacktestDataSignature(data,marketAtStart),ts:Date.now()};
             renderAIAnalytic();
@@ -3433,7 +3450,12 @@ function getKawinDailySources(){
         // Jika semua event bertanggal, kawinHistorySort mengurutkannya kronologis;
         // jika metadata tanggal campuran/tidak lengkap, urutan server dipertahankan.
         let selected=latestMarketEvent(all),unknown=false;
-        if(!selected){const values=marketData[key]||[];if(values.length)selected={angka:String(values[values.length-1]),tanggal:null,jam:null,timestamp:null,eventId:null,timeKnown:false,legacy:true};}
+        // Saat walk-forward, histori kosong berarti memang belum ada hasil sebelum target.
+        // Jangan fallback ke marketData karena array itu dapat berisi hasil masa depan.
+        if(!selected&&!window.__kawinBacktestHistoryOnly){
+            const values=marketData[key]||[];
+            if(values.length)selected={angka:String(values[values.length-1]),tanggal:null,jam:null,timestamp:null,eventId:null,timeKnown:false,legacy:true};
+        }
         const selectedTime=selected?kawinEventTime(selected):null;
         unknown=!!selected&&!selectedTime;
         const dated=all.filter(function(e){const t=kawinEventTime(e);return !!(t&&t.day);});
@@ -3669,7 +3691,7 @@ function analyzeKawinPatternCategory1(){
             applied.forEach(function(options){
                 const next=[];
                 options.forEach(function(option){
-                    combinations.forEach(function(prefix){if(next.length<5000)next.push(prefix+option.digit);});
+                    combinations.forEach(function(prefix){next.push(prefix+option.digit);});
                 });
                 combinations=next;
             });
@@ -3826,6 +3848,7 @@ function jalankanBacktestKawin(){
     if(isProcessing){showToast('Tunggu proses lain selesai...',false,true);return;}
     const market=normalizeMarket(activeMarket),label=marketLabels[market]||market;
     const originalHistory=marketHistory;const originalActive=activeMarket;
+    const originalHistoryOnly=!!window.__kawinBacktestHistoryOnly;
     const chronological=kawinHistorySort(Array.isArray(originalHistory[market])?originalHistory[market]:[]);
     const dated=chronological.filter(function(e){return e&&/^\d{4}$/.test(String(e.angka||''))&&kawinEventTime(e);});
     if(dated.length<22){out.innerHTML='<div class="backtest-panel">Diperlukan minimal 22 hasil 4D bertanggal dan berurutan pada '+escapeHtml(label)+'. Data yang dapat diuji: '+dated.length+'.</div>';return;}
@@ -3839,6 +3862,8 @@ function jalankanBacktestKawin(){
     setTimeout(async function(){
         try{
             activeMarket=market;
+            // Paksa seluruh sumber Kawin Silang membaca marketHistory yang sudah dipotong.
+            window.__kawinBacktestHistoryOnly=true;
             for(let t=firstTest;t<dated.length;t++){
                 const target=dated[t];const prefix={};let hasUnknown=false;
                 Object.keys(originalHistory).forEach(function(key){
@@ -3892,6 +3917,7 @@ function jalankanBacktestKawin(){
         }catch(err){console.error('[kawin-backtest]',err);out.innerHTML='<div class="backtest-panel"><b>Pengujian gagal.</b><br>'+escapeHtml(err&&err.message?err.message:'Kesalahan tidak diketahui')+'</div>';}
         finally{
             marketHistory=originalHistory;activeMarket=originalActive;
+            window.__kawinBacktestHistoryOnly=originalHistoryOnly;
             window.__kawinCategory1Candidates=[];window.__kawinCategory2Candidates=[];window.__kawinCombinedRanked=[];
             window.__kawinBacktestRunning=false;btn.disabled=false;btn.innerHTML='<span>UJI 2 KATEGORI</span>';
             // Kembalikan tampilan dan kandidat prediksi terkini setelah simulasi.
